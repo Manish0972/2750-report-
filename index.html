@@ -1,0 +1,669 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Local Storage Lead Pipeline Tracker</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Include Chart.js for data visualization -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f7f9fb;
+        }
+        /* Custom styles for status colors */
+        .status-new { background-color: #fef3c7; color: #92400e; }
+        .status-attempted { background-color: #dbeafe; color: #1e40af; }
+        .status-nurturing { background-color: #fce7f3; color: #9d174d; }
+        .status-scheduled { background-color: #d1fae5; color: #065f46; }
+        .status-proposal { background-color: #e0f2f1; color: #0f766e; }
+        .status-won { background-color: #bbf7d0; color: #166534; font-weight: 600; }
+        .status-lost { background-color: #fee2e2; color: #991b1b; }
+        
+        /* Styles for editable cells */
+        .editable {
+            cursor: pointer;
+            transition: background-color 0.2s;
+            position: relative;
+        }
+        .editable:hover {
+            background-color: #f3f4f6;
+        }
+        .editable-input {
+            width: 100%;
+            border: 1px solid #6366f1;
+            padding: 4px;
+            border-radius: 4px;
+            box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.2);
+            font-size: 0.875rem;
+        }
+        /* Modal background */
+        .modal-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.6);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            z-index: 100;
+        }
+        /* Chart container to maintain aspect ratio */
+        .chart-container {
+            position: relative;
+            height: 40vh; /* Responsive height */
+            width: 100%;
+        }
+    </style>
+</head>
+<body class="p-4 md:p-8">
+
+    <div class="max-w-7xl mx-auto bg-white p-6 md:p-10 rounded-xl shadow-2xl">
+        <div class="flex justify-between items-start mb-4">
+            <div>
+                <h1 class="text-3xl font-bold text-gray-800 mb-2">Marketing Lead Pipeline (Local Data)</h1>
+                <p class="text-gray-500">All fields are editable. Edits are saved instantly to your browser's local storage.</p>
+            </div>
+            <div id="authStatus" class="text-xs text-right p-2 rounded-lg bg-yellow-50 border border-yellow-200">
+                <p class="font-semibold text-yellow-700">Data Storage:</p>
+                <p id="storageInfo" class="text-yellow-900 break-all">Local Browser Storage</p>
+            </div>
+        </div>
+
+        <!-- Notification Bar -->
+        <div id="notification" class="hidden bg-green-100 border border-green-400 text-green-700 px-4 py-3 rounded-lg relative mb-4" role="alert">
+            <strong class="font-bold">Success!</strong>
+            <span class="block sm:inline" id="notification-message"></span>
+        </div>
+        
+        <!-- Dashboard / Charts Section -->
+        <h2 class="text-2xl font-bold text-gray-800 mt-6 mb-4 border-b pb-2">Pipeline Analytics</h2>
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-8">
+            <!-- Leads by Source Chart -->
+            <div class="bg-gray-50 p-6 rounded-xl shadow-md">
+                <h3 class="text-xl font-semibold text-gray-700 mb-4">Leads Distribution by Source</h3>
+                <div class="chart-container">
+                    <canvas id="sourcePieChart"></canvas>
+                </div>
+            </div>
+            <!-- Conversion Rate by Source Chart -->
+            <div class="bg-gray-50 p-6 rounded-xl shadow-md">
+                <h3 class="text-xl font-semibold text-gray-700 mb-4">Conversion Rate by Source (Won / Total)</h3>
+                <div class="chart-container">
+                    <canvas id="conversionBarChart"></canvas>
+                </div>
+            </div>
+        </div>
+
+
+        <!-- Controls (Filter & Add Button) -->
+        <div id="controls" class="flex flex-col sm:flex-row sm:items-center justify-between mb-6 space-y-4 sm:space-y-0">
+            <div class="flex flex-col sm:flex-row sm:items-center space-y-4 sm:space-y-0 sm:space-x-4">
+                <label for="teamFilter" class="text-lg font-medium text-gray-700 w-full sm:w-auto">Filter by Team Member:</label>
+                <select id="teamFilter" onchange="renderLeads()"
+                    class="block w-full sm:w-64 p-3 border border-gray-300 rounded-lg shadow-sm focus:ring-indigo-500 focus:border-indigo-500 bg-white cursor-pointer transition duration-150 ease-in-out">
+                    <option value="All">All Team Members (0 Leads)</option>
+                    <!-- Options populated by JavaScript -->
+                </select>
+            </div>
+            <button onclick="addNewLead()" class="flex items-center justify-center px-6 py-3 border border-transparent text-base font-medium rounded-lg shadow-sm text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 transition duration-150 ease-in-out">
+                <svg class="w-5 h-5 mr-2 -ml-1" fill="currentColor" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg"><path fill-rule="evenodd" d="M10 5a1 1 0 011 1v3h3a1 1 0 110 2h-3v3a1 1 0 11-2 0v-3H6a1 1 0 110-2h3V6a1 1 0 011-1z" clip-rule="evenodd"></path></svg>
+                Add New Lead
+            </button>
+        </div>
+
+        <!-- Leads Table Container -->
+        <div class="overflow-x-auto rounded-lg border border-gray-200 shadow-lg" id="tableContainer">
+            <table class="min-w-full divide-y divide-gray-200">
+                <thead class="bg-indigo-50">
+                    <tr>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Team Member (Click to Edit)</th>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Client Name (Click to Edit)</th>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status (Click to Edit)</th>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Value (₹) (Click to Edit)</th>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Next Action / Date (Click to Edit)</th>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Source (Click to Edit)</th>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Qualification Notes (Click to Edit)</th>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</th>
+                    </tr>
+                </thead>
+                <tbody id="leadsTableBody" class="bg-white divide-y divide-gray-100">
+                    <!-- Table rows will be inserted here by JavaScript -->
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Confirmation Modal Structure -->
+    <div id="deleteConfirmationModal" class="modal-overlay hidden">
+        <div class="bg-white rounded-xl shadow-2xl p-6 w-11/12 max-w-sm transform transition-all">
+            <h3 class="text-xl font-bold text-red-600 mb-3">Confirm Deletion</h3>
+            <p class="text-gray-700 mb-4">Are you sure you want to permanently delete the lead for client: <span id="leadToDeleteName" class="font-semibold text-gray-900"></span>?</p>
+            <p class="text-sm text-gray-500 mb-6">This action cannot be undone.</p>
+            <div class="flex justify-end space-x-3">
+                <button id="cancelDeleteButton" onclick="hideConfirmationModal()" class="px-4 py-2 text-sm font-medium border border-gray-300 rounded-lg text-gray-700 hover:bg-gray-100 transition duration-150">
+                    Cancel
+                </button>
+                <button id="confirmDeleteButton" onclick="confirmDelete()" class="px-4 py-2 text-sm font-medium rounded-lg text-white bg-red-600 hover:bg-red-700 transition duration-150 shadow-md">
+                    Delete Lead
+                </button>
+            </div>
+        </div>
+    </div>
+    
+    <script>
+        // --- Configuration ---
+        let leads = []; // Local mirror of data
+        const LOCAL_STORAGE_KEY = 'local_lead_pipeline_data';
+
+        // Global state for deletion and charts
+        let leadIdToDelete = null;
+        let sourcePieChartInstance = null;
+        let conversionBarChartInstance = null;
+
+        // Initial Data to seed the database if it's empty
+        const INITIAL_LEADS_DATA = [
+            { id: 1, team: "Sandesh Sir", client: "Y Max", status: "New Lead", value: 5000, action: "Initial contact email sent (2025-11-25)", source: "Web Form", notes: "High potential in [Target Industry]" },
+            { id: 2, team: "Sandesh Sir", client: "Samadhan", status: "Contact Attempted", value: 12000, action: "Follow-up call scheduled for 2025-11-27", source: "Cold Outreach", notes: "Needs solution for [Specific Pain Point]" },
+            { id: 3, team: "Sandesh Sir", client: "Biofuel", status: "Closed/Lost", value: 10000, action: "N/A", source: "Ad Campaign", notes: "Unqualified (not ready to buy in next 6 months)" },
+            { id: 4, team: "Sandesh Sir", client: "TrackWell", status: "Demo Scheduled", value: 7500, action: "Demo with Technical Team (2025-11-28)", source: "Referral", notes: "Needs specific integration feature" },
+            { id: 5, team: "Amit Sir", client: "Prestin", status: "New Lead", value: 6000, action: "Research contact details today (2025-11-25)", source: "LinkedIn Promo", notes: "Decision maker identified: [Name]" },
+            { id: 6, team: "Amit Sir", client: "ECC Enterprises", status: "Proposal Sent", value: 25000, action: "Follow up on Proposal (2025-11-29)", source: "Email Marketing", notes: "Large opportunity, key decision expected next week" },
+            { id: 7, team: "Amit Sir", client: "RC Plasto", status: "Nurturing", value: 3000, action: "Send relevant case study (2025-12-01)", source: "Event Booth", notes: "Low priority but good long-term fit" },
+            { id: 8, team: "Amit Sir", client: "Securonix", status: "New Lead", value: 8500, action: "Initial contact call attempt (2025-11-26)", source: "Web Form", notes: "Direct competitor to current client" },
+            { id: 9, team: "Manish Sir", client: "Dinsha", status: "Contact Attempted", value: 4500, action: "Leave voicemail, send follow-up email (2025-11-26)", source: "Ad Campaign", notes: "No response yet, 2 attempts made" },
+            { id: 10, team: "Manish Sir", client: "Pravin", status: "Closed/Won", value: 15000, action: "Contract Signed (2025-11-24)", source: "Referral", notes: "Great win! Start onboarding process." },
+            { id: 11, team: "Manish Sir", client: "Hindal", status: "Demo Scheduled", value: 9000, action: "Prepare demo environment (2025-11-27)", source: "Cold Outreach", notes: "High interest, fast moving through pipeline" }
+        ];
+        
+        const statusOptions = ["New Lead", "Contact Attempted", "Demo Scheduled", "Proposal Sent", "Nurturing", "Closed/Won", "Closed/Lost"];
+
+        // UI elements
+        const tableBody = document.getElementById('leadsTableBody');
+        const filterSelect = document.getElementById('teamFilter');
+        const notificationBar = document.getElementById('notification');
+        const notificationMessage = document.getElementById('notification-message');
+        const deleteModal = document.getElementById('deleteConfirmationModal');
+        const leadToDeleteName = document.getElementById('leadToDeleteName');
+
+
+        // --- Local Storage Functions ---
+
+        /**
+         * Loads leads from browser's local storage. If nothing is found, it seeds the initial data.
+         */
+        function loadLeadsFromStorage() {
+            const data = localStorage.getItem(LOCAL_STORAGE_KEY);
+            if (data) {
+                try {
+                    leads = JSON.parse(data).sort((a, b) => {
+                        // Ensure sorting consistency, prioritizing numeric IDs
+                        if (typeof a.id === 'number' && typeof b.id === 'number') {
+                            return a.id - b.id;
+                        }
+                        return 0;
+                    });
+                } catch (e) {
+                    console.error("Error parsing local storage data:", e);
+                    leads = INITIAL_LEADS_DATA; // Fallback to initial data
+                    saveLeadsToStorage();
+                }
+            } else {
+                // Seed data if local storage is empty
+                leads = INITIAL_LEADS_DATA;
+                saveLeadsToStorage();
+            }
+            // In local storage mode, we just render immediately
+            initializeFilterOptions();
+            renderLeads();
+            updateCharts(); 
+        }
+
+        /**
+         * Saves the current 'leads' array back to local storage.
+         */
+        function saveLeadsToStorage() {
+            localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(leads));
+        }
+
+        // --- Core Utility Functions ---
+
+        function getStatusClass(status) {
+            const normalizedStatus = status.toLowerCase().replace(/[^a-z/]/g, '').replace('/', '-');
+            if (normalizedStatus.includes('won')) return 'status-won';
+            if (normalizedStatus.includes('lost')) return 'status-lost';
+            if (normalizedStatus.includes('new')) return 'status-new';
+            if (normalizedStatus.includes('attempted')) return 'status-attempted';
+            if (normalizedStatus.includes('scheduled')) return 'status-scheduled';
+            if (normalizedStatus.includes('proposal')) return 'status-proposal';
+            if (normalizedStatus.includes('nurturing')) return 'status-nurturing';
+            return 'bg-gray-100 text-gray-800';
+        }
+
+        function formatCurrency(amount) {
+            const numAmount = Number(amount) || 0;
+            return new Intl.NumberFormat('en-IN', {
+                style: 'currency',
+                currency: 'INR',
+                minimumFractionDigits: 0
+            }).format(numAmount);
+        }
+
+        function showNotification(message, isError = false) {
+            notificationMessage.textContent = message;
+            notificationBar.classList.remove('hidden');
+            if (isError) {
+                notificationBar.classList.remove('bg-green-100', 'border-green-400', 'text-green-700');
+                notificationBar.classList.add('bg-red-100', 'border-red-400', 'text-red-700');
+            } else {
+                notificationBar.classList.remove('bg-red-100', 'border-red-400', 'text-red-700');
+                notificationBar.classList.add('bg-green-100', 'border-green-400', 'text-green-700');
+            }
+            clearTimeout(window.notificationTimeout);
+            window.notificationTimeout = setTimeout(() => {
+                notificationBar.classList.add('hidden');
+            }, 3000);
+        }
+        
+        // --- Data Manipulation ---
+        
+        /**
+         * Adds a new lead locally and saves the array to storage.
+         */
+        window.addNewLead = function() {
+            const newDocId = crypto.randomUUID(); // Use UUID for unique ID
+            const newLeadData = {
+                // Use a default name that is easy to identify and edit
+                team: "New Lead (Edit Me)", 
+                client: "New Client Name",
+                status: "New Lead",
+                value: 0,
+                action: "Define Next Step",
+                source: "Manual Entry",
+                notes: "Initial notes here.",
+                id: newDocId 
+            };
+
+            leads.push(newLeadData);
+            saveLeadsToStorage();
+            initializeFilterOptions(); // Update filter dropdown
+            renderLeads();
+            updateCharts(); 
+            showNotification("New lead added! Please fill in the details.");
+        }
+
+        /**
+         * Deletes a lead from the local array and updates storage.
+         */
+        function deleteLeadFromStorage(leadId) {
+            const initialLength = leads.length;
+            leads = leads.filter(lead => String(lead.id) !== String(leadId));
+            
+            if (leads.length < initialLength) {
+                saveLeadsToStorage();
+                initializeFilterOptions();
+                renderLeads();
+                updateCharts(); 
+                showNotification("Lead deleted successfully!");
+            } else {
+                showNotification("Error: Lead not found for deletion.", true);
+            }
+        }
+        
+        // --- Deletion Confirmation Modal Logic ---
+
+        /**
+         * Shows the confirmation modal for deletion.
+         */
+        window.showConfirmationModal = function(leadId, clientName) {
+            leadIdToDelete = leadId;
+            leadToDeleteName.textContent = clientName;
+            deleteModal.classList.remove('hidden');
+        }
+
+        /**
+         * Hides the confirmation modal and resets the ID.
+         */
+        window.hideConfirmationModal = function() {
+            leadIdToDelete = null;
+            deleteModal.classList.add('hidden');
+        }
+
+        /**
+         * Executes the deletion after confirmation.
+         */
+        window.confirmDelete = function() {
+            if (leadIdToDelete) {
+                deleteLeadFromStorage(leadIdToDelete);
+            }
+            hideConfirmationModal();
+        }
+
+
+        // --- Editing Functions ---
+
+        function handleEdit(event) {
+            if (leads.length === 0) return;
+
+            const cell = event.currentTarget;
+            if (cell.querySelector('input') || cell.querySelector('select')) return;
+
+            const leadId = cell.dataset.id;
+            const field = cell.dataset.field;
+            const lead = leads.find(l => String(l.id) === String(leadId));
+
+            if (!lead) return;
+
+            const originalContent = lead[field];
+            cell.innerHTML = '';
+
+            let inputElement;
+
+            if (field === 'status') {
+                // Use a select/dropdown for the Status field
+                inputElement = document.createElement('select');
+                inputElement.classList.add('editable-input', 'bg-white');
+                statusOptions.forEach(optionText => {
+                    const option = document.createElement('option');
+                    option.value = optionText;
+                    option.textContent = optionText;
+                    if (optionText === originalContent) {
+                        option.selected = true;
+                    }
+                    inputElement.appendChild(option);
+                });
+            } else {
+                // Use a standard input for other fields
+                inputElement = document.createElement('input');
+                inputElement.type = field === 'value' ? 'number' : 'text';
+                inputElement.classList.add('editable-input');
+                // Trim the displayed value only if it's a string, to ensure the input field is clean
+                const displayValue = (typeof originalContent === 'string' && field !== 'value') ? originalContent.trim() : originalContent;
+                inputElement.value = field === 'value' ? String(displayValue).replace(/[^0-9.]/g, '') : displayValue;
+                
+                if (field === 'value') {
+                    inputElement.step = "100";
+                    if (Number(originalContent) === 0) {
+                        inputElement.select();
+                    }
+                }
+            }
+
+            // On blur or Enter key, save the data locally
+            inputElement.onblur = (e) => saveEdit(e.target.value, leadId, field);
+            inputElement.onkeydown = (e) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    saveEdit(e.target.value, leadId, field);
+                }
+            };
+
+            cell.appendChild(inputElement);
+            inputElement.focus();
+        }
+
+        function saveEdit(newValue, leadId, field) {
+            const leadIndex = leads.findIndex(l => String(l.id) === String(leadId));
+            if (leadIndex === -1) {
+                showNotification("Error: Lead not found for saving.", true);
+                renderLeads();
+                return;
+            }
+
+            let finalValue = newValue;
+
+            if (field === 'value') {
+                // Sanitize and convert value back to a number
+                finalValue = parseInt(String(newValue).replace(/[^0-9]/g, '')) || 0;
+            } else if (typeof newValue === 'string') {
+                // IMPORTANT FIX: Trim whitespace from all string inputs (like 'team', 'client', 'source')
+                finalValue = finalValue.trim();
+            }
+
+            // Check if value actually changed
+            if (leads[leadIndex][field] === finalValue) {
+                 renderLeads();
+                 return;
+            }
+            
+            // Update local array
+            leads[leadIndex][field] = finalValue;
+            
+            // Save to local storage
+            saveLeadsToStorage();
+            
+            // Re-render the view
+            initializeFilterOptions(); 
+            renderLeads(); 
+            updateCharts(); 
+            showNotification(`Updated successfully: ${field} saved.`);
+        }
+
+
+        // --- Chart/Analytics Functions (Unchanged) ---
+        
+        const CHART_COLORS = [
+            '#6366f1', '#f59e0b', '#10b981', '#ef4444', '#0ea5e9', 
+            '#a855f7', '#f43f5e', '#ec4899', '#84cc16', '#3b82f6'
+        ];
+
+        function calculateSourceData() {
+            const sourceCounts = {};
+            const conversionData = {}; // { source: { total: N, won: M } }
+
+            leads.forEach(lead => {
+                // IMPORTANT: Trim source here too to ensure consistent aggregation
+                const source = (lead.source || 'Unknown').trim(); 
+                const isWon = lead.status === 'Closed/Won';
+
+                // 1. Leads by Source Count
+                sourceCounts[source] = (sourceCounts[source] || 0) + 1;
+
+                // 2. Conversion Data
+                if (!conversionData[source]) {
+                    conversionData[source] = { total: 0, won: 0 };
+                }
+                conversionData[source].total++;
+                if (isWon) {
+                    conversionData[source].won++;
+                }
+            });
+
+            const pieLabels = Object.keys(sourceCounts);
+            const pieData = pieLabels.map(label => sourceCounts[label]);
+            
+            const barLabels = Object.keys(conversionData);
+            const barData = barLabels.map(label => {
+                const { total, won } = conversionData[label];
+                return total > 0 ? ((won / total) * 100).toFixed(1) : 0;
+            });
+            
+            return { pieLabels, pieData, barLabels, barData };
+        }
+
+        function renderSourcePieChart(pieLabels, pieData) {
+            const ctx = document.getElementById('sourcePieChart').getContext('2d');
+            
+            if (sourcePieChartInstance) {
+                sourcePieChartInstance.destroy();
+            }
+
+            sourcePieChartInstance = new Chart(ctx, {
+                type: 'pie',
+                data: {
+                    labels: pieLabels,
+                    datasets: [{
+                        data: pieData,
+                        backgroundColor: CHART_COLORS.slice(0, pieLabels.length),
+                        hoverOffset: 4
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: {
+                            position: 'bottom',
+                        },
+                        title: {
+                            display: false,
+                        }
+                    }
+                }
+            });
+        }
+
+        function renderConversionBarChart(barLabels, barData) {
+            const ctx = document.getElementById('conversionBarChart').getContext('2d');
+            
+            if (conversionBarChartInstance) {
+                conversionBarChartInstance.destroy();
+            }
+
+            conversionBarChartInstance = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: barLabels,
+                    datasets: [{
+                        label: 'Conversion Rate (%)',
+                        data: barData,
+                        backgroundColor: CHART_COLORS[2], // Use a single color for bars
+                        borderColor: CHART_COLORS[2],
+                        borderWidth: 1,
+                        borderRadius: 4
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: {
+                            display: false,
+                        },
+                        tooltip: {
+                            callbacks: {
+                                label: function(context) {
+                                    return context.dataset.label + ': ' + context.parsed.y + '%';
+                                }
+                            }
+                        }
+                    },
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            max: 100,
+                            title: {
+                                display: true,
+                                text: 'Conversion Rate (%)'
+                            },
+                            ticks: {
+                                callback: function(value) {
+                                    return value + '%';
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        function updateCharts() {
+            if (leads.length === 0) {
+                // Destroy charts if there is no data to avoid errors
+                if (sourcePieChartInstance) sourcePieChartInstance.destroy();
+                if (conversionBarChartInstance) conversionBarChartInstance.destroy();
+                return;
+            }
+
+            const data = calculateSourceData();
+            renderSourcePieChart(data.pieLabels, data.pieData);
+            renderConversionBarChart(data.barLabels, data.barData);
+        }
+
+        // --- Rendering Functions ---
+
+        function renderLeads() {
+            const selectedTeam = filterSelect.value;
+            tableBody.innerHTML = '';
+
+            // Filter leads based on the trimmed team member name
+            const filteredLeads = selectedTeam === 'All'
+                ? leads
+                : leads.filter(lead => (lead.team || '').trim() === selectedTeam);
+
+            if (filteredLeads.length === 0) {
+                tableBody.innerHTML = `<tr><td colspan="8" class="px-6 py-4 text-center text-gray-500">No leads found for this team member.</td></tr>`;
+                return;
+            }
+
+            filteredLeads.forEach(lead => {
+                const row = document.createElement('tr');
+                row.classList.add('hover:bg-indigo-50/50', 'transition', 'duration-150');
+
+                const statusTag = `<span class="status-tag inline-flex px-3 py-1 text-xs font-semibold leading-5 rounded-full ${getStatusClass(lead.status)}">
+                                    ${lead.status}
+                                   </span>`;
+                
+                row.innerHTML = `
+                    <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900 editable" data-id="${lead.id}" data-field="team">${(lead.team || '').trim()}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-800 editable" data-id="${lead.id}" data-field="client">${(lead.client || '').trim()}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm editable" data-id="${lead.id}" data-field="status">${statusTag}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-700 font-semibold editable" data-id="${lead.id}" data-field="value">${formatCurrency(lead.value)}</td>
+                    <td class="px-6 py-4 text-sm text-gray-600 max-w-xs editable" data-id="${lead.id}" data-field="action">${(lead.action || '').trim()}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 editable" data-id="${lead.id}" data-field="source">${(lead.source || '').trim()}</td>
+                    <td class="px-6 py-4 text-sm text-gray-500 max-w-xs editable" data-id="${lead.id}" data-field="notes">${(lead.notes || '').trim()}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                        <button onclick="showConfirmationModal('${lead.id}', '${(lead.client || '').trim()}')" 
+                                class="inline-flex items-center px-3 py-1 border border-transparent text-xs font-medium rounded-md text-white bg-red-500 hover:bg-red-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500 transition duration-150 shadow-sm">
+                            <svg class="w-4 h-4 mr-1" fill="currentColor" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg"><path fill-rule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5 0a1 1 0 012 0v6a1 1 0 11-2 0V8z" clip-rule="evenodd"></path></svg>
+                            Delete
+                        </button>
+                    </td>
+                `;
+                tableBody.appendChild(row);
+            });
+
+            // Attach click listeners to all cells with the 'editable' class
+            document.querySelectorAll('.editable').forEach(cell => {
+                cell.addEventListener('click', handleEdit);
+            });
+        }
+
+        function initializeFilterOptions() {
+            // Clear and reset the filter dropdown options
+            const currentFilter = filterSelect.value || 'All';
+            filterSelect.innerHTML = '';
+            
+            // FIX: Trim all team names before creating the unique set
+            const teamMembers = [...new Set(leads.map(lead => (lead.team || '').trim()))].sort();
+
+            const allOption = document.createElement('option');
+            allOption.value = "All";
+            allOption.textContent = `All Team Members (${leads.length} Leads)`;
+            filterSelect.appendChild(allOption);
+
+            teamMembers.filter(name => name.length > 0).forEach(team => { // Filter out empty strings just in case
+                const option = document.createElement('option');
+                option.value = team;
+                // Use the trimmed name for display and filtering
+                option.textContent = `${team} (${leads.filter(l => (l.team || '').trim() === team).length} Leads)`;
+                filterSelect.appendChild(option);
+            });
+            
+            // Re-select the currently active filter if possible
+            if (filterSelect.querySelector(`option[value="${currentFilter}"]`)) {
+                filterSelect.value = currentFilter;
+            } else {
+                filterSelect.value = 'All';
+            }
+        }
+
+        // Run initialization on page load
+        window.onload = loadLeadsFromStorage;
+    </script>
+</body>
+</html>
